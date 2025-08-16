@@ -1,0 +1,42 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function isSignedIn() { return request.auth != null; }
+    function hasRole(r) { return isSignedIn() && request.auth.token.role == r; }
+    function isAdmin() { return hasRole('admin'); }
+    function isProvider() { return hasRole('provider'); }
+    function isCustomer() { return hasRole('customer'); }
+    function isSelf(userId) { return isSignedIn() && request.auth.uid == userId; }
+
+    match /users/{userId} {
+      allow create: if isSignedIn() && (isAdmin() || isSelf(userId));
+      allow read: if isSelf(userId) || isAdmin();
+      allow update, delete: if isSelf(userId) || isAdmin();
+    }
+
+    match /services/{serviceId} {
+      allow read: if true;
+      allow create: if isProvider() && request.resource.data.providerId == request.auth.uid;
+      allow update: if (isProvider() && resource.data.providerId == request.auth.uid &&
+        request.resource.data.diff(resource.data).changedKeys().hasOnly(['title','description','category','price','availability','location'])) || isAdmin();
+      allow delete: if (isProvider() && resource.data.providerId == request.auth.uid) || isAdmin();
+    }
+
+    match /bookings/{bookingId} {
+      allow create: if isCustomer() && request.resource.data.customerId == request.auth.uid;
+      allow read: if isAdmin() || (isSignedIn() && (resource.data.customerId == request.auth.uid || resource.data.providerId == request.auth.uid));
+      allow update: if isAdmin() || (isCustomer() && resource.data.customerId == request.auth.uid) || (isProvider() && resource.data.providerId == request.auth.uid);
+      allow delete: if isAdmin();
+    }
+
+    match /payments/{paymentId} {
+      allow create: if isSignedIn();
+      allow read, update: if isAdmin() || (isSignedIn() && (resource.data.payerId == request.auth.uid || resource.data.providerId == request.auth.uid));
+      allow delete: if isAdmin();
+    }
+
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}
